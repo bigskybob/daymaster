@@ -14,11 +14,15 @@ describe("tile registry", () => {
     expect(b.items).toHaveLength(3);
   });
 
-  it("defaultConfig clones object-array configs too (notionlinks.links)", () => {
+  it("defaultConfig clones the notionlinks.links array too", () => {
     const a = defaultConfig("notionlinks");
     const b = defaultConfig("notionlinks");
-    a.links[0].label = "MUTATED";
-    expect(b.links[0].label).not.toBe("MUTATED");
+    a.links.push({ label: "MUTATED", url: "https://example.com" });
+    expect(b.links).toEqual([]);
+  });
+
+  it("notionlinks ships with no personal links baked in", () => {
+    expect(defaultConfig("notionlinks").links).toEqual([]);
   });
 
   it("unknown type falls back to { title }", () => {

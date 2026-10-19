@@ -15,7 +15,7 @@
 // Env (set via wrangler.toml [vars] and `wrangler secret put`):
 //   NOTION_TOKEN           (secret)  Notion internal integration token
 //   GOOGLE_CLIENT_ID       (var)     app OAuth client id — token audience must match
-//   OWNER_EMAIL            (var,opt)  if set AND the token carries an email, restrict to it
+//   OWNER_EMAIL            (var,opt)  if set, only tokens carrying exactly this email pass
 //   ALLOWED_ORIGIN         (var)     e.g. https://bigskybob.github.io
 //   INCOMING_IDEAS_PAGE_ID (var)     Notion page id appended to by /ideas
 //   FAVORITES_DB_ID        (var,opt)  Notion database id queried by /links
@@ -54,8 +54,9 @@ function json(env, status, body) {
 // Verify the caller's Google access token via Google's tokeninfo endpoint.
 // Returns the token info on success, or null when the token is missing/invalid,
 // was not minted by our OAuth client, or (when OWNER_EMAIL is enforced) belongs
-// to someone else. The email check only applies once the app requests the email
-// scope — until then tokens carry no email and we gate on audience alone.
+// to someone else. Fails closed: with OWNER_EMAIL set, a token that carries no
+// email is rejected too — otherwise anyone could mint one from the public client
+// id without the email scope and walk past the owner gate.
 async function verifyCaller(request, env) {
   const auth = request.headers.get("Authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
@@ -65,7 +66,7 @@ async function verifyCaller(request, env) {
   const info = await res.json();
   const audience = info.aud || info.azp;
   if (env.GOOGLE_CLIENT_ID && audience !== env.GOOGLE_CLIENT_ID) return null;
-  if (env.OWNER_EMAIL && info.email && info.email !== env.OWNER_EMAIL) return null;
+  if (env.OWNER_EMAIL && info.email !== env.OWNER_EMAIL) return null;
   return info;
 }
 

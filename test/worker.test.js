@@ -54,6 +54,12 @@ describe("worker: CORS + auth", () => {
     const res = await worker.fetch(new Request("https://w/links", { headers: { Authorization: "Bearer t" } }), ENV);
     expect(res.status).toBe(401);
   });
+
+  it("401s when OWNER_EMAIL is enforced and the token carries no email", async () => {
+    global.fetch = mockFetch([["tokeninfo", () => ok({ aud: "client-123" })]]);
+    const res = await worker.fetch(new Request("https://w/links", { headers: { Authorization: "Bearer t" } }), ENV);
+    expect(res.status).toBe(401);
+  });
 });
 
 describe("worker: /ideas (#40)", () => {

@@ -82,12 +82,7 @@ export const TILES = {
                 defaultConfig: { title: "Today's Calendar", refreshMinutes: 10, calendarId: "primary" } },
   // #46 — static list of clickable Notion (or any) links. #50 adds live DB favorites.
   notionlinks:{ family: "connect", label: "Notion Links",    icon: "⌘", component: TileNotionLinks,
-                defaultConfig: { title: "Notion Quick Links", accent: "#7a6abf", dynamic: true,
-                  links: [
-                    { label: "Project Enhancement Hub", url: "https://www.notion.so/Project-Enhancement-Hub-35ed876ed61e8176b89acca7984123ca" },
-                    { label: "Projects Home",           url: "https://www.notion.so/Projects-Home-e482841b692440fc9afcef8ad6f5caf8" },
-                    { label: "Applications (Job Lab)",  url: "https://www.notion.so/d16c804a265b4834b7af42ab91bb0c1d?v=4faf230febe3461a91bd4905723d077e" },
-                  ] } },
+                defaultConfig: { title: "Notion Quick Links", accent: "#7a6abf", dynamic: true, links: [] } },
   // #34 — Microsoft To Do (MSAL + Graph). listId chosen at runtime, saved to config.
   mstodo:     { family: "connect", label: "MS To Do",      icon: "✔", component: TileMsTodo,
                 defaultConfig: { title: "Microsoft To Do", accent: "#3a6ea5" } },

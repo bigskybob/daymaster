@@ -63,8 +63,9 @@ Then try the in-app capture once `WORKER_URL` is live.
   `OWNER_EMAIL` — any other Google account gets a `401`. That 401 (visible in
   `npx wrangler tail` or the Cloudflare dashboard) is also the "someone else tried"
   signal. The audience check (token minted by the Daymaster OAuth client) and the locked
-  `ALLOWED_ORIGIN` still apply. Safe fallback: a token without an email gates on audience
-  alone, so there's no lockout window during a scope change.
+  `ALLOWED_ORIGIN` still apply. The gate fails closed: with `OWNER_EMAIL` set, a token
+  without an email is a `401` too (the client id is public, so an email-less token is
+  trivially minted by anyone).
   - **Activating it after a scope change:** redeploy the Worker, then in the live app use
     **⎋ Sign out → ↻ Connect Drive** to re-consent and mint an email-bearing token.
     Deploy the Worker *before* re-consenting (a new token is harmless against the old
