@@ -18,6 +18,7 @@ import {
   TileGcal, TileCounter, TileNotionLinks, TileIdeas, TileMusicLog, TilePlanner,
   TileMsTodo, TileEmbed,
 } from "../tiles.jsx";
+import { TileWeek, TilePractices } from "./week.jsx";
 
 // ─── TILE REGISTRY ────────────────────────────────────────────────────────────
 // Declaration order is preserved by TILE_TYPES below (some consumers iterate it),
@@ -66,6 +67,10 @@ export const TILES = {
   // #16 — pick today's AI build + break into steps (per-day data).
   planner:    { family: "capture", label: "AI Planner",     icon: "◇", component: TilePlanner,
                 defaultConfig: { title: "Today's AI Build", accent: "#7a6abf" } },
+  // Today's tick-list, one row per practice on the week page's scorecard. The
+  // rows come from the week (lib/week.js), never from config — see tiles/week.jsx.
+  practices:  { family: "capture", label: "Practices",      icon: "◍", component: TilePractices,
+                defaultConfig: { title: "Practices", accent: "#6a9a7a" } },
 
   // ── track ──
   planks:     { family: "track", label: "Planks",         icon: "▬", component: TilePlanks,
@@ -88,6 +93,10 @@ export const TILES = {
                 defaultConfig: { title: "Microsoft To Do", accent: "#3a6ea5" } },
   quote:      { family: "connect", label: "Daily Quote",   icon: "✦", component: TileQuote,
                 defaultConfig: { title: "Today's Inspiration" } },
+  // The weekly plan, read from the weekly planning page via the Worker (GET /week)
+  // or pasted in: direction, outcomes, today's line, project focus, the no-list.
+  week:       { family: "connect", label: "This Week",     icon: "❖", component: TileWeek,
+                defaultConfig: { title: "This Week", accent: "#6a9a7a" } },
   // #21 — generic iframe embed. Paste a Spotify/YouTube/etc. embed URL via Configure.
   embed:      { family: "connect", label: "Embed",         icon: "▭", component: TileEmbed,
                 defaultConfig: { title: "Embed", accent: "#7a6abf", url: "", height: 152 } },
@@ -220,7 +229,7 @@ export function tileFields(type, config = {}) {
 // through; each tile component destructures only what it needs (extras are ignored).
 export function RenderTile({
   tile, data, onChange, editMode, onRemove, onConfig, onConfigPatch,
-  allDayData, effectiveDay, tilesById, links, isAuthed, authEpoch, onReauth,
+  allDayData, effectiveDay, tilesById, links, isAuthed, authEpoch, onReauth, days,
 }) {
   const entry = TILES[tile.type];
   if (!entry) {
@@ -236,5 +245,8 @@ export function RenderTile({
     allDayData, effectiveDay, tilesById, tileId: tile.id,
     links, // field-links (Phase B) — checkbox tiles read this to auto-check targets
     isAuthed, authEpoch, onReauth,
+    // Every day's data, for the one tile that reads across the week (the week
+    // tile's copy block). Read-only by convention; writes still go via onChange.
+    days,
   });
 }

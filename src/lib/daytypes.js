@@ -51,6 +51,48 @@ export function layoutForDay(layouts = {}, dayIdx = new Date().getDay()) {
   return null;
 }
 
+// ── who the calendar may pick (#119) ─────────────────────────────────────────
+// Declaring `days` is not enough to take over a weekday: a layout must also be
+// opted in (`auto: true`) and not switched off (`archived`). Both flags live ON
+// the layout, inside `store.layouts`, because the sync merge carries that map
+// whole and drops any top-level key it doesn't know — which is how the old
+// store-wide `dayTypes` flag used to switch itself off on every Drive sync.
+
+// A board that is switched off: kept with everything on it, still editable from
+// ✎ Layout, but never offered in the day view and never picked by the calendar.
+export function layoutArchived(layout) {
+  return layout?.archived === true;
+}
+
+// May the calendar select this layout on the weekdays it declares?
+export function layoutAuto(layout) {
+  return layout?.auto === true && !layoutArchived(layout) && layoutDays(layout).length > 0;
+}
+
+export function hasAutoLayouts(layouts = {}) {
+  return Object.values(layouts || {}).some(layoutAuto);
+}
+
+// The layout KEY the calendar should show today: the first opted-in, switched-on
+// layout that owns this weekday, in key order. null when none does, which leaves
+// the board on the stored `activeLayout` exactly as before #105.
+export function autoLayoutForDay(layouts = {}, dayIdx = new Date().getDay()) {
+  for (const [key, layout] of Object.entries(layouts || {})) {
+    if (layoutAuto(layout) && layoutClaimsDay(layout, dayIdx)) return key;
+  }
+  return null;
+}
+
+// The 📅 toggle: opt every switched-on layout that declares days in or out at
+// once. Returns a new layouts map; layouts without days are passed through.
+export function setAutoAll(layouts = {}, on) {
+  const next = {};
+  for (const [key, layout] of Object.entries(layouts || {})) {
+    next[key] = layoutDays(layout).length > 0 && !layoutArchived(layout) ? { ...layout, auto: !!on } : layout;
+  }
+  return next;
+}
+
 // Resolve which layout should actually render: a live manual pick wins, else the
 // calendar's, else the stored `activeLayout`, else the first layout present. Pure
 // so the resolution order is testable without mounting the app. A manual pick

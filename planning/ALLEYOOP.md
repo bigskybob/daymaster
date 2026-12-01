@@ -5,7 +5,81 @@ back, and let /historian carry the rest into the Chronicle.*
 
 ---
 
-## 2026-08-24 (evening) — view-layer design review: START HERE
+## 2026-12-01 — week boards: the weekly plan on the day. START HERE
+
+**Committed and pushed to `main` (the app deploys from CI). The Worker is NOT deployed**, so
+`/week` isn't live yet. Suite **245 → 318** green, build clean, Worker bundles
+(`wrangler deploy --dry-run`). Checked in headless Chrome at 1400 and 390.
+
+### What Rob asked for, and his four calls
+
+The weekly planning session's decisions weren't reaching the day, and Daymaster had become too
+complex to open. A consult settled it: the day lives in Daymaster · **two boards** (weekday +
+weekend) · the board shows outcomes + direction, today's line, focus + the no-list · ticks are
+**tallied into a copy block** for the weekly review (no writes to Notion).
+
+### What was built
+
+| Piece | Where |
+|---|---|
+| Week-page parser (headings → compact week object), shared by Worker and app | `src/lib/weekparse.js` |
+| `GET /week` — reads the hub's "Week of …" subpage, returns only the parsed plan | `worker/src/index.js` |
+| Week state (Worker fetch · paste · localStorage cache), weekly tally, copy block | `src/lib/week.js` |
+| `week` tile (This Week) and `practices` tile (tick-list from the scorecard) | `src/tiles/week.jsx` |
+| The two boards + the action that applies them | `src/lib/weekboards.js`, **❖ Week boards** in ✎ Layout |
+| **#117** — every layout mutation targets the rendered board | `layoutKeyRef` in `src/App.jsx` |
+| **#119** — calendar opt-in moved onto each layout (`auto`); boards can be off (`archived`) | `src/lib/daytypes.js`, migration in `store.js` |
+| Header: theme / font / background / reminders / account / backup fold behind **⋯** | `src/App.jsx` |
+
+### Decisions worth re-reading before touching this code
+
+1. **This repo is public, so no week content lives in it** — not in source, not in fixtures.
+   The boards hold structure and generic titles; everything shown comes from the week page at
+   runtime. Test fixtures use a made-up week. Keep it that way.
+2. **The boards are applied by a button, never by a migration** — the same reason #105's
+   auto-switch is opt-in. Applying them switches every other board off, kept whole.
+3. **#119 was fixed differently from the ticket.** Not `layouts.default.__dayTypes`: the flag is
+   per layout (`auto: true`), and `archived: true` means off. `store.dayTypes` is gone;
+   `migrateLayout` folds a surviving one into the layouts. This is the review's Page `live`
+   flag in miniature — `autoLayoutForDay` is "first live page whose days match".
+4. **Practice ticks are keyed by the practice's NAME**, not by row index: the list comes from
+   that week's scorecard and may change next week, and an index would silently re-label the
+   days already logged.
+5. **The week is cached in localStorage, not in the store** — `mergeStores` is a whitelist
+   (see the standing cautions below), and a cache of a page that lives elsewhere has no
+   business syncing.
+6. The parser sections on HEADINGS (Direction · outcomes · scorecard · project focus · saying
+   no · week map). A renamed heading drops that section; `reason: "empty_page"` says so.
+
+### Waiting on Rob
+
+1. **Worker:** share the planning hub with the Notion integration (a probe on 12-01 got Notion's
+   404, i.e. not shared), then `wrangler deploy`. Until then the week tile's **Paste** box is
+   the way in — it runs the same parser.
+2. **In the app:** ✎ Layout → ❖ Week boards. **Close Daymaster on other devices first and
+   reopen them after** — the layout clobber (#120) is still open, and a device holding the old
+   layouts in memory can overwrite the new ones on its next save. Running ❖ Week boards again
+   repairs it.
+
+### Backlog, as it now stands (nothing written to Notion this session)
+
+#117 and #119 are cooked here, awaiting taste. #116, #100, #118 and #120 are untouched and
+still worth doing. Phase 3 (#121–#128) should be **re-read, not cooked**: two small boards with
+no tabs make most of the sixteen mechanisms moot by disuse, which may be all the model change
+this app needs. Next free id is still #132.
+
+### Standing cautions (carried forward)
+
+- Day keys are **unpadded** `Y-M-D` — never string-compare them, use `dayKeyVal()`.
+- Per-day data is keyed by **tile id and shared across layouts**; never mint, re-key or
+  namespace an id. The week boards reuse `priorities` for exactly this reason.
+- **Never add a top-level store key** — `mergeStores` keeps only the ones it names.
+- `docs/` is the **build output** and is gitignored; CI deploys on push to `main`.
+- #112 (capture → ClipJob) is still code-complete and NOT LIVE: four config steps on its ticket.
+
+---
+
+## 2026-08-24 (evening) — view-layer design review
 
 **Design only. No code changed this session.** The next cook starts with Phase 0/1 below.
 
@@ -73,73 +147,3 @@ four Slack/Worker config steps. And seven dishes await taste (#82, #87, #92, #97
 plus #105/#113 — though the review says taste #105 only after #117+#119 land).
 
 ---
-
-## 2026-08-24 (morning) — /kitchen: day-type boards, done states, ClipJob capture
-
-**Shipped (3 dishes, all AWAITING TASTE — nothing closed this run).**
-Suite **201 → 243** green, build clean, `main` pushed.
-
-| # | Dish | Commit |
-|---|---|---|
-| #105 | Day-type boards — Together / Solo / Family Weekend | `6371651` |
-| #113 | Done states — per-tile shelf / hide + Done rail | `593c4eb` |
-| #112 | Idea capture rerouted to ClipJob via Slack | `96aa5eb` |
-
-### What Rob asked for, and what it became
-A consultative session: three kinds of day (Mon/Tue home with Ali · Wed–Fri solo ·
-weekend with family), less clutter on the board, finished things moving aside —
-some staying visible, some disappearing until they matter again.
-
-That became **#105** (three boards owning their weekdays) and **#113** (per-tile
-done behavior). They were designed together and should be tasted together: the
-boards decide *what's on stage*, the done states decide *what leaves the stage*.
-
-### The two decisions worth re-reading before touching this code
-
-1. **#105 auto-switching is OPT-IN** (`store.dayTypes`, `📅 Day-types` in edit
-   mode). Seeding the boards with their `days` alone silently moved an existing
-   user off the board they built the next time they opened the app — the
-   integration test caught it. #87 set the precedent: ship the mechanism, leave
-   the seeding to the user. Don't "helpfully" default this on.
-
-2. **#113 evaluates `config.rules` inside `tileComplete`.** #92's
-   `effectiveDayData` overlays *field-link* auto-checks only; the older
-   `config.rules` path isn't overlaid, so reading `effectiveToday` alone made
-   Mise-en-place report unfinished with every box visibly ticked. The general fix
-   is filed as **#115** (holds until Rob has tasted #92).
-
-### Next session — the rail, in order
-
-1. **#93 Yesterday's Leftovers** *(Order Up!, fired this run)* — the highest-leverage
-   item of the July review. **Gather leftovers from the day's DATA, not the current
-   layout's tile list**: #105 means yesterday may have been a different board, and a
-   Tuesday leftover would go missing when Wednesday opens on Solo.
-2. **#98 Zero-tap capture** *(Order Up!)* — note its Plating still says "lands in
-   Notion"; #112 moved the destination to `POST /capture` → Slack → ClipJob. The
-   local-queue fallback matters more now, not less.
-3. **#100 Sync + auth trust pack** *(Order Up!)* — raised in priority by #112: the
-   ~60-min token expiry now breaks *capture* as well as Drive saves.
-
-Then #114 (Friday close → weekend carry) unblocks once #94 lands, and #95's
-Morning Brief becomes day-type-aware on top of #105.
-
-### Blocked on Rob (not on code)
-
-**#112 is code-complete but NOT LIVE.** Four config steps, all needing credentials
-the kitchen doesn't hold — full instructions on the ticket:
-create `#cj-inbox` → set ClipJob's `SLACK_INBOX_CHANNEL` → add a Slack **user**
-token scope (`chat:write`) → `wrangler secret put SLACK_USER_TOKEN` + `wrangler deploy`.
-
-It must be a *user* token: ClipJob's door ignores anything carrying a `bot_id`, so
-a bot post is accepted by Slack and then silently dropped.
-
-### Standing cautions (carried forward)
-
-- Day keys are **unpadded** `Y-M-D` — never string-compare them, use `dayKeyVal()`.
-- Per-day data is keyed by **tile id and shared across layouts**. That's what makes
-  #105's boards work; it also means renaming a tile id orphans its history.
-- Two Drive data-loss vectors remain open (layout clobber, offline overwrite) —
-  see `planning/next-enhancement-insights.md`.
-- `docs/` is the **build output** and is gitignored; CI deploys on push to `main`.
-- Notion ticket stamps from this run read `2026-08-23`; the session actually ran
-  Monday `2026-08-24`. One-day drift in the ticket record, not in the commits.

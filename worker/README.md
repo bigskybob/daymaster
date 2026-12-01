@@ -8,6 +8,13 @@ Google access token minted by the Daymaster OAuth client.
 - `POST /ideas` `{ "text": "..." }` → adds a paragraph **under the "Ideas" heading** on
   the Incoming Ideas page (falls back to the page end if the heading is missing) (**#40**)
 - `GET /links` → queries the configured Notion favorites DB → `{ "links": [{label,url}] }` (**#50**)
+- `GET /projects` → Mission Control feed rows (**#88**)
+- `POST /capture` `{ "text": "..." }` → posts to the ClipJob Slack door (**#112**)
+- `GET /week?today=Y-M-D` → this week's plan, parsed from the weekly hub's "Week of …"
+  subpage: `{ "week": { title, start, end, status, direction, outcomes, focus, no, map,
+  practices, url }, "fetchedAt" }`. Returns `{ "week": null, "reason": … }` when there is
+  nothing to give (`not_configured` · `no_access` · `no_week_page`). `&fresh=1` skips the
+  10-minute cache.
 
 ---
 
@@ -70,6 +77,11 @@ Then try the in-app capture once `WORKER_URL` is live.
     **⎋ Sign out → ↻ Connect Drive** to re-consent and mint an email-bearing token.
     Deploy the Worker *before* re-consenting (a new token is harmless against the old
     Worker; the gate just won't enforce until the redeploy lands).
+- **Weekly plan (`/week`):** set `WEEK_HUB_PAGE_ID` in `wrangler.toml` to the planning hub
+  page, share that page with the integration (`•••` → **Connections**; subpages inherit
+  it), redeploy. Only the sections a board shows leave the Worker — the page is parsed
+  server-side by `src/lib/weekparse.js` (shared with the app's paste box) and everything
+  else on it is dropped before the response is built or cached.
 - **Favorites DB (#50):** uncomment `FAVORITES_DB_ID` (+ optional `FAVORITES_FILTER`)
   in `wrangler.toml`, share that DB with the integration, redeploy.
 - **Local dev:** `npm run dev` runs the Worker locally via miniflare.

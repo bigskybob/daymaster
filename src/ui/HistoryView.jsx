@@ -152,6 +152,14 @@ export function HistoryView({ store }) {
             tile.type === "notionlinks" && React.createElement("div", { style:{fontSize:"11px",color:"var(--text-faint)",fontStyle:"italic"} },
               `${(tile.config?.links||[]).filter(l=>l?.url).length} link${(tile.config?.links||[]).filter(l=>l?.url).length===1?"":"s"} configured`
             ),
+            // Practices ticks are keyed by the practice's name (the list itself
+            // comes from that week's scorecard), so history shows what was ticked.
+            tile.type === "practices" && React.createElement("div", null,
+              Object.entries(td.checks || {}).filter(([, on]) => on).length === 0
+                ? React.createElement("div", { style:{color:"var(--text-muted)",fontSize:"12px"} }, "○ Nothing ticked")
+                : Object.entries(td.checks || {}).filter(([, on]) => on).map(([name]) =>
+                    React.createElement("div", { key:name, style:{color:"#4a7a4a",fontSize:"12px",marginBottom:"2px"} }, `✓ ${name}`))
+            ),
             ["checklist"].includes(tile.type) && React.createElement("div", null,
               tile.config.items?.map((item,i) =>
                 React.createElement("div", { key:i, style:{color:(td.checks||[])[i]?"#4a7a4a":"#555",fontSize:"12px",marginBottom:"2px"} },

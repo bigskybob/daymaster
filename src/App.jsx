@@ -26,7 +26,9 @@ import { TabsModal } from "./ui/TabsModal.jsx";
 import { InstallHint } from "./ui/InstallHint.jsx";
 import { ALL_TAB, visibleColumnsForTab, tabExists, withoutTab,
          activeTimeTab, hasTimeWindows, minutesNow, suggestTimeTabs, toggleTileTab } from "./lib/tabs.js";
-import { hasDayTypes, layoutForDay, resolveLayoutKey, daysLabel } from "./lib/daytypes.js";
+import { hasDayTypes, resolveLayoutKey, daysLabel, layoutArchived, hasAutoLayouts,
+         autoLayoutForDay, setAutoAll } from "./lib/daytypes.js";
+import { applyWeekBoards, weekBoardsActive } from "./lib/weekboards.js";
 import { workerConfigured } from "./lib/notion.js";
 import { APP_VERSION, BUILD_DATE } from "./version.js";
 
@@ -103,6 +105,15 @@ function App() {
   const undoRing  = useRef([]);
   const undoTimer = useRef(null);
   const storeRef  = useRef(null);
+  // #117 — the key of the board actually ON SCREEN (manual pick > calendar >
+  // stored), refreshed every render. Every layout mutation writes to this key.
+  // They used to write to `store.activeLayout`, which stops being the rendered
+  // board the moment the calendar picks one — so edits, and content writes that
+  // live in tile config, landed on a board you weren't looking at.
+  const layoutKeyRef = useRef("default");
+  // Secondary header controls (theme, font, background, reminders, account,
+  // backup) fold behind one "⋯" so the day view opens on the day, not the chrome.
+  const [showMore, setShowMore] = useState(false);
 
   // #35 — re-render every minute so check-in blocks become stale on schedule.
   useEffect(() => {
@@ -113,8 +124,8 @@ function App() {
   // #14 — opt-in reminders: ~10 min before each not-yet-done check-in's scheduled
   // (delay-adjusted) time, fire a browser notification once. Runs on the minute tick.
   useEffect(() => {
-    if (!remind || typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    const lay = store.layouts[store.activeLayout || "default"];
+    if (!store || !remind || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const lay = store.layouts[layoutKeyRef.current] || store.layouts[store.activeLayout || "default"];
     if (!lay) return;
     const today = todayKey();
     const data = store.days[today] || {};
@@ -341,8 +352,11 @@ function App() {
   }, []);
 
   const mutateLayout = useCallback(fn => {
+    // #117 — capture the rendered key at call time, not inside the updater: the
+    // edit belongs to the board the user was looking at when they made it.
+    const layoutKey = layoutKeyRef.current;
     setStore(s => {
-      const layoutKey = s.activeLayout||"default";
+      if (!s.layouts?.[layoutKey]) return s;
       return { ...s, layouts: { ...s.layouts, [layoutKey]: fn(s.layouts[layoutKey]) } };
     });
   }, []);
@@ -350,7 +364,7 @@ function App() {
   const removeTile = useCallback((colId, tileId) => {
     // #99 — snapshot + label before the tile disappears.
     const s = storeRef.current;
-    const lay = s?.layouts?.[s?.activeLayout || "default"];
+    const lay = s?.layouts?.[layoutKeyRef.current];
     const gone = lay?.columns?.flatMap(c => c.tiles || []).find(t => t.id === tileId);
     pushUndo(`Removed ${gone ? tileTitle(gone) : "module"}`);
     mutateLayout(l => ({ ...l, columns: l.columns.map(c => c.id===colId ? {...c, tiles:c.tiles.filter(t=>t.id!==tileId)} : c) }));
@@ -381,7 +395,7 @@ function App() {
   const removeTab = useCallback(id => {
     // #99 — snapshot + label before the tab (and its tile assignments) vanish.
     const s = storeRef.current;
-    const tab = (s?.layouts?.[s?.activeLayout || "default"]?.tabs || []).find(t => t.id === id);
+    const tab = (s?.layouts?.[layoutKeyRef.current]?.tabs || []).find(t => t.id === id);
     pushUndo(`Removed tab${tab?.name ? ` "${tab.name}"` : ""}`);
     mutateLayout(l => withoutTab(l, id)); setActiveTab(a => a===id ? null : a);
   }, []);
@@ -437,29 +451,32 @@ function App() {
     return (base || "layout") + "-" + uid().slice(0, 4);
   };
 
+  // #117 — Duplicate / Rename / Delete act on the board on screen, and a board
+  // made here is shown straight away even while the calendar is picking boards
+  // (a manual pick outranks it until the day rolls). The prompts sit outside the
+  // state updaters, which must stay pure.
   const duplicateLayout = useCallback(() => {
-    setStore(s => {
-      const srcKey = s.activeLayout || "default";
-      const src = s.layouts?.[srcKey];
-      if (!src) return s;
-      const proposed = window.prompt("Name for the duplicate:", `${src.name || srcKey} copy`);
-      if (!proposed) return s;
-      const newKey = keyFromName(proposed);
-      const clone = JSON.parse(JSON.stringify(src));
-      clone.name = proposed;
-      return { ...s, layouts: { ...s.layouts, [newKey]: clone }, activeLayout: newKey };
-    });
+    const srcKey = layoutKeyRef.current;
+    const src = storeRef.current?.layouts?.[srcKey];
+    if (!src) return;
+    const proposed = window.prompt("Name for the duplicate:", `${src.name || srcKey} copy`);
+    if (!proposed) return;
+    const newKey = keyFromName(proposed);
+    const clone = JSON.parse(JSON.stringify(src));
+    clone.name = proposed;
+    // A copy is a board to work on, not a second claim on the same weekdays.
+    delete clone.days; delete clone.auto; delete clone.archived;
+    setManualLayout(newKey);
+    setStore(s => ({ ...s, layouts: { ...s.layouts, [newKey]: clone }, activeLayout: newKey }));
   }, []);
 
   const renameLayout = useCallback(() => {
-    setStore(s => {
-      const key = s.activeLayout || "default";
-      const cur = s.layouts?.[key];
-      if (!cur) return s;
-      const proposed = window.prompt("Rename layout:", cur.name || key);
-      if (!proposed || proposed === cur.name) return s;
-      return { ...s, layouts: { ...s.layouts, [key]: { ...cur, name: proposed } } };
-    });
+    const key = layoutKeyRef.current;
+    const cur = storeRef.current?.layouts?.[key];
+    if (!cur) return;
+    const proposed = window.prompt("Rename layout:", cur.name || key);
+    if (!proposed || proposed === cur.name) return;
+    setStore(s => s.layouts?.[key] ? { ...s, layouts: { ...s.layouts, [key]: { ...s.layouts[key], name: proposed } } } : s);
   }, []);
 
   const deleteLayout = useCallback(() => {
@@ -467,31 +484,72 @@ function App() {
     // and the undo snapshot should only happen when the delete really proceeds).
     const s = storeRef.current;
     if (!s) return;
-    const key = s.activeLayout || "default";
+    const key = layoutKeyRef.current;
     if (Object.keys(s.layouts || {}).length <= 1) { alert("Can't delete the last layout — create another one first."); return; }
     const cur = s.layouts[key];
     if (!window.confirm(`Delete layout "${cur?.name || key}"?\n\nYour per-day data stays. The tiles in this layout disappear from your sidebar; switch back to another layout to see them.`)) return;
     pushUndo(`Deleted layout "${cur?.name || key}"`);
+    setManualLayout(null);
     setStore(prev => {
       const nextLayouts = { ...prev.layouts };
       delete nextLayouts[key];
-      const nextActive = Object.keys(nextLayouts)[0];
+      const keys = Object.keys(nextLayouts);
+      const nextActive = prev.activeLayout !== key && nextLayouts[prev.activeLayout]
+        ? prev.activeLayout
+        : (keys.find(k => !layoutArchived(nextLayouts[k])) || keys[0]);
       return { ...prev, layouts: nextLayouts, activeLayout: nextActive };
     });
   }, []);
 
   const newLayout = useCallback(() => {
-    setStore(s => {
-      const proposed = window.prompt("New layout name:", "Untitled");
-      if (!proposed) return s;
-      const newKey = keyFromName(proposed);
-      const empty = { name: proposed, columns: [
-        { id: "col-left",   width: 22, tiles: [] },
-        { id: "col-center", width: 44, tiles: [] },
-        { id: "col-right",  width: 24, tiles: [] },
-      ]};
-      return { ...s, layouts: { ...s.layouts, [newKey]: empty }, activeLayout: newKey };
+    const proposed = window.prompt("New layout name:", "Untitled");
+    if (!proposed) return;
+    const newKey = keyFromName(proposed);
+    const empty = { name: proposed, columns: [
+      { id: "col-left",   width: 22, tiles: [] },
+      { id: "col-center", width: 44, tiles: [] },
+      { id: "col-right",  width: 24, tiles: [] },
+    ]};
+    setManualLayout(newKey);
+    setStore(s => ({ ...s, layouts: { ...s.layouts, [newKey]: empty }, activeLayout: newKey }));
+  }, []);
+
+  // Switch the board on screen off (kept whole, never offered in the day view,
+  // never picked by the calendar) or back on. At least one board stays on.
+  const toggleBoardOff = useCallback(() => {
+    const s = storeRef.current;
+    const key = layoutKeyRef.current;
+    const cur = s?.layouts?.[key];
+    if (!cur) return;
+    const turningOff = !layoutArchived(cur);
+    if (turningOff && !Object.entries(s.layouts).some(([k, l]) => k !== key && !layoutArchived(l))) {
+      alert("This is the only board that's on — turn another one on first.");
+      return;
+    }
+    pushUndo(`${turningOff ? "Turned off" : "Turned on"} "${cur.name || key}"`);
+    setStore(prev => {
+      const layout = prev.layouts?.[key];
+      if (!layout) return prev;
+      const { archived, ...rest } = layout;
+      return { ...prev, layouts: { ...prev.layouts, [key]: turningOff ? { ...rest, archived: true } : rest } };
     });
+  }, []);
+
+  // The week boards: two small boards driven by the weekly plan, picked by
+  // weekday, with every other board switched off (see lib/weekboards.js).
+  const setUpWeekBoards = useCallback(() => {
+    const s = storeRef.current;
+    if (!s) return;
+    const others = Object.keys(s.layouts || {}).filter(k => !k.startsWith("wk-") && !layoutArchived(s.layouts[k])).length;
+    if (!window.confirm(
+      "Set up the week boards?\n\n" +
+      "• Weekday (Mon–Fri) and Weekend (Sat/Sun) are added, and the calendar picks between them.\n" +
+      (others ? `• Your ${others} other board${others === 1 ? " is" : "s are"} switched off — kept exactly as ${others === 1 ? "it is" : "they are"}; turn one back on from ✎ Layout.\n` : "") +
+      "• Nothing in your history changes.")) return;
+    pushUndo("Set up the week boards");
+    setManualLayout(null);
+    setEditMode(false);
+    setStore(prev => applyWeekBoards(prev));
   }, []);
 
   // #61 — once a tile is added, scroll it into view + flash a highlight, then clear
@@ -545,16 +603,18 @@ function App() {
   // same propose/override contract #87 gives the tab strip. Derived from the
   // existing 60s `clock` tick rather than its own interval, so a phone that slept
   // through midnight lands on the new day's board one tick after it wakes.
-  // Auto-switching is OPT-IN (`store.dayTypes`), following the precedent #87 set
-  // for time tabs: the mechanism ships, the seeding does not switch anything on
-  // its own. Without this gate, migrateLayout seeding the boards would silently
-  // move an existing user off the board they built the moment they next opened
-  // the app — a change that should be theirs to make, not a migration's.
-  const dayTyped      = !!store?.dayTypes && hasDayTypes(store?.layouts);
+  // Auto-switching is OPT-IN, following the precedent #87 set for time tabs: the
+  // mechanism ships, the seeding does not switch anything on by itself. Without
+  // this gate, migrateLayout seeding the boards would silently move an existing
+  // user off the board they built the moment they next opened the app — a change
+  // that should be theirs to make, not a migration's.
+  // #119 — the opt-in is per layout now (`auto`), nested where the sync merge
+  // keeps it; the old top-level `store.dayTypes` was dropped on every sync.
+  const dayTyped      = hasAutoLayouts(store?.layouts);
   const dayIdx        = useMemo(() => new Date().getDay(), [clock]);
   const autoLayoutKey = useMemo(
-    () => (dayTyped ? layoutForDay(store?.layouts, dayIdx) : null),
-    [store?.layouts, dayIdx, dayTyped]);
+    () => autoLayoutForDay(store?.layouts, dayIdx),
+    [store?.layouts, dayIdx]);
 
   // Drop the manual override when the calendar's answer changes, so a device left
   // open overnight wakes on the right board instead of yesterday's pick.
@@ -565,9 +625,17 @@ function App() {
     setManualLayout(null);
   }, [autoLayoutKey]);
 
+  // A stored `activeLayout` that has since been switched off doesn't pin the
+  // board: fall through to the first board that is still on. (A manual pick may
+  // still name an off board — that is how you open one to edit it.)
+  const storedKey = store?.activeLayout || "default";
+  const storedLive = store?.layouts?.[storedKey] && !layoutArchived(store.layouts[storedKey])
+    ? storedKey
+    : (Object.keys(store?.layouts || {}).find(k => !layoutArchived(store.layouts[k])) || storedKey);
   const layoutKey = resolveLayoutKey(store?.layouts || {}, {
-    manual: manualLayout, auto: autoLayoutKey, stored: store?.activeLayout || "default",
+    manual: manualLayout, auto: autoLayoutKey, stored: storedLive,
   });
+  layoutKeyRef.current = layoutKey; // #117 — what every layout mutation targets
   const layout    = store?.layouts?.[layoutKey] || (store && store.layouts ? store.layouts[Object.keys(store.layouts)[0]] : null);
   const tilesById = React.useMemo(() => {
     const map = {};
@@ -660,6 +728,7 @@ function App() {
     allDayData: todayData, effectiveDay: effectiveToday, tilesById,
     links: layout.links || EMPTY_LINKS, isAuthed, authEpoch,
     onReauth: () => initGoogleAuth(true),
+    days: store.days,
   });
 
   // #2/#54 + #113 — the one-line "✓ Title ▸" a finished tile collapses to. Shared
@@ -1020,10 +1089,15 @@ function App() {
               fontFamily:"var(--font-body)",fontSize:"10px",padding:"4px 8px",borderRadius:"4px",
               cursor:"pointer",letterSpacing:"0.5px"}
           },
-            allLayoutEntries.map(([k, l]) => {
-              const dl = daysLabel(l);
-              return React.createElement("option", { key:k, value:k }, dl ? `${l?.name || k} · ${dl}` : (l?.name || k));
-            })
+            // Boards that are switched off are listed only while editing (that is
+            // where you turn one back on) — plus whichever one is on screen, so
+            // the select never shows a value it has no option for.
+            allLayoutEntries
+              .filter(([k, l]) => editMode || k === layoutKey || !layoutArchived(l))
+              .map(([k, l]) => {
+                const dl = layoutArchived(l) ? "off" : daysLabel(l);
+                return React.createElement("option", { key:k, value:k }, dl ? `${l?.name || k} · ${dl}` : (l?.name || k));
+              })
           );
         })(),
         editMode && headerBtn("➕ New",      newLayout,       false, {fontSize:"9px",padding:"4px 8px"}),
@@ -1038,17 +1112,30 @@ function App() {
         // owning today's weekday auto-activates and a manual pick holds till tomorrow.
         editMode && hasDayTypes(store.layouts) && headerBtn("📅 Day-types", () => {
           setManualLayout(null);
-          setStore(s => ({ ...s, dayTypes: !s.dayTypes }));
-        }, !!store.dayTypes, {fontSize:"9px",padding:"4px 8px",
-          title: store.dayTypes
+          setStore(s => ({ ...s, layouts: setAutoAll(s.layouts, !hasAutoLayouts(s.layouts)) }));
+        }, dayTyped, {fontSize:"9px",padding:"4px 8px",
+          title: dayTyped
             ? "On — the calendar picks the board each day. Click to go back to picking it yourself."
             : "Off — you pick the board. Click to let the calendar choose by weekday."}),
+        // Switch the board on screen off / back on. Off = kept whole, but out of
+        // the day view's picker and never chosen by the calendar.
+        editMode && headerBtn(layoutArchived(layout) ? "◑ Turn on" : "◐ Turn off", toggleBoardOff, layoutArchived(layout),
+          {fontSize:"9px",padding:"4px 8px",
+           title: layoutArchived(layout)
+             ? "This board is off. Turn it on to bring it back to the day view."
+             : "Switch this board off — it is kept exactly as it is, just out of the way."}),
+        // The week boards: Weekday + Weekend, driven by the weekly plan.
+        editMode && !weekBoardsActive(store.layouts) && headerBtn("❖ Week boards", setUpWeekBoards, false,
+          {fontSize:"9px",padding:"4px 8px",
+           title:"Add the Weekday and Weekend boards, let the calendar pick between them, and switch the other boards off."}),
         React.createElement("div", { style:{width:"1px",height:"18px",background:"var(--sep)",margin:"0 2px"} }),
         headerBtn(editMode?"✓ Done":"✎ Layout", ()=>setEditMode(e=>!e), editMode,
           editMode?{background:"var(--accent)",color:"var(--bg)",border:"1px solid var(--accent)"}:{}),
-        React.createElement("div", { style:{width:"1px",height:"18px",background:"var(--sep)",margin:"0 2px"} }),
+        headerBtn("⋯", () => setShowMore(m => !m), showMore,
+          { title: showMore ? "Hide theme, font, background, reminders, account and backup" : "Theme, font, background, reminders, account and backup" }),
+        showMore && React.createElement("div", { style:{width:"1px",height:"18px",background:"var(--sep)",margin:"0 2px"} }),
         // #59 — theme picker (replaces the dark/light toggle).
-        React.createElement("select", {
+        showMore && React.createElement("select", {
           value: theme,
           onChange: e => setTheme(e.target.value),
           title: "Theme",
@@ -1057,7 +1144,7 @@ function App() {
             cursor:"pointer",letterSpacing:"0.5px"}
         }, THEMES.map(t => React.createElement("option", { key:t.key, value:t.key }, t.name))),
         // #60 — font-style picker (mirrors the theme picker).
-        React.createElement("select", {
+        showMore && React.createElement("select", {
           value: font,
           onChange: e => setFont(e.target.value),
           title: "Font style",
@@ -1067,7 +1154,7 @@ function App() {
         }, FONTS.map(f => React.createElement("option", { key:f.key, value:f.key }, f.name))),
         // #25 — set/clear a background image (per-device). #72 — clearer label,
         // tooltip, and prompt copy so it's obvious what the control does.
-        headerBtn(bg ? "🖼 Background ✓" : "🖼 Background", () => {
+        showMore && headerBtn(bg ? "🖼 Background ✓" : "🖼 Background", () => {
           const u = window.prompt(
             "Background image\n\nPaste an image URL to show it behind your tiles (a dark scrim keeps text readable). Saved on this device only.\n\nLeave blank and press OK to remove it.",
             bg
@@ -1077,20 +1164,20 @@ function App() {
           title: bg ? "Background image is set — click to change the URL or clear it (this device only)"
                     : "Set a background image from a URL (this device only)" }),
         // #14 — opt-in check-in reminders (browser notifications).
-        headerBtn(remind ? "🔔 On" : "🔔 Off", toggleRemind, remind, { fontSize:"9px", padding:"4px 8px" }),
-        React.createElement("div", { style:{width:"1px",height:"18px",background:"var(--sep)",margin:"0 2px"} }),
+        showMore && headerBtn(remind ? "🔔 On" : "🔔 Off", toggleRemind, remind, { fontSize:"9px", padding:"4px 8px" }),
+        showMore && React.createElement("div", { style:{width:"1px",height:"18px",background:"var(--sep)",margin:"0 2px"} }),
         !isAuthed && authState!=="authing" && React.createElement("button", {
           onClick:initGoogleAuth,
           style:{background:"#1a2a1a",border:"1px solid #3a6a3a",color:"#7ac97a",padding:"5px 12px",borderRadius:"4px",cursor:"pointer",fontFamily:"var(--font-body)",fontSize:"10px"}
         }, authState==="no-config"?"⚙ Add Client ID":"↻ Connect Drive"),
         authState==="authing" && React.createElement("span", { style:{color:"var(--text-muted)",fontSize:"10px"} }, "Connecting..."),
         // Sign out of Drive sync; revokes the token so the next connect re-consents (#62).
-        isAuthed && headerBtn("⎋ Sign out", signOut, false, { title:"Disconnect Google / Drive sync" }),
+        showMore && isAuthed && headerBtn("⎋ Sign out", signOut, false, { title:"Disconnect Google / Drive sync" }),
         // #61 — re-run the onboarding interview (Phase 2). Skip/Back leave the
         // current layout untouched; Finish replaces it with a fresh seeded one.
-        headerBtn("✨ Setup", () => setOnboarding(true), false, { title:"Re-run the guided setup" }),
-        headerBtn("⬇ Backup", exportBackup),
-        React.createElement("label", { style:{background:"var(--bg-hover)",border:"1px solid var(--border)",color:"var(--text-dim)",padding:"5px 12px",borderRadius:"4px",cursor:"pointer",fontFamily:"var(--font-body)",fontSize:"10px"} },
+        showMore && headerBtn("✨ Setup", () => setOnboarding(true), false, { title:"Re-run the guided setup" }),
+        showMore && headerBtn("⬇ Backup", exportBackup),
+        showMore && React.createElement("label", { style:{background:"var(--bg-hover)",border:"1px solid var(--border)",color:"var(--text-dim)",padding:"5px 12px",borderRadius:"4px",cursor:"pointer",fontFamily:"var(--font-body)",fontSize:"10px"} },
           "⬆ Restore",
           React.createElement("input", { type:"file", accept:".json", style:{display:"none"}, onChange:importBackup })
         )
@@ -1300,6 +1387,7 @@ function App() {
                   isAuthed,
                   authEpoch,
                   onReauth: () => initGoogleAuth(true),
+                  days: store.days,
                 })
               );
             }),
@@ -1352,7 +1440,9 @@ function App() {
                   React.createElement("div", { key:tile.id, style:{position:"relative"} }, readOnlyTile(tile, col.id)))
               )
             ),
-            col.id === "col-left" && !editMode &&
+            // A board can opt out (`quickAdd: false`) — the week boards do, since a
+            // standing "+ Add Project" is exactly the kind of extra they leave off.
+            col.id === "col-left" && !editMode && layout.quickAdd !== false &&
               React.createElement(AddProjectButton, { colId: col.id, onAdd: addTile })
           )
         })

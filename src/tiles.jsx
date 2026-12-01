@@ -117,9 +117,12 @@ export function TilePriorities({ config, data={}, onChange, editMode, onRemove, 
           projects.map(pr => React.createElement("option", { key:pr.id, value:pr.id }, pr.config?.title || "Project")))
       )
     ),
-    React.createElement("div", { style:{height:"1px",background:"var(--border-dim)",margin:"8px 0"} }),
-    React.createElement("div", { style:{fontFamily:"var(--font-display)",fontSize:"9px",letterSpacing:"2px",textTransform:"uppercase",color:"var(--text-faint)",marginBottom:"6px"} }, "Added Through Day"),
-    React.createElement(BulletList, { items:added, onChange:v=>onChange({...data,added:v}), placeholder:"Added task..." })
+    // config.compact drops the "Added Through Day" list for boards that want
+    // just the three lines. Anything already written there is kept in the day's
+    // data and shows again on a board without the flag.
+    !config.compact && React.createElement("div", { style:{height:"1px",background:"var(--border-dim)",margin:"8px 0"} }),
+    !config.compact && React.createElement("div", { style:{fontFamily:"var(--font-display)",fontSize:"9px",letterSpacing:"2px",textTransform:"uppercase",color:"var(--text-faint)",marginBottom:"6px"} }, "Added Through Day"),
+    !config.compact && React.createElement(BulletList, { items:added, onChange:v=>onChange({...data,added:v}), placeholder:"Added task..." })
   );
 }
 

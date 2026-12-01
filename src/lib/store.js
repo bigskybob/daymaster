@@ -1,6 +1,7 @@
 // Store shape, default layout, and idempotent migrations (Phase 0 of #53).
 import { deriveCheckinSlot } from "./rules.js";
 import { defaultConfig } from "../tiles/registry.js";
+import { layoutDays, layoutArchived } from "./daytypes.js";
 
 export function buildDefaultLayout() {
   return {
@@ -449,6 +450,24 @@ export function migrateLayout(store) {
       store.layouts[seed.key] = def;
       changed = true;
     }
+  }
+
+  // #119 — `dayTypes` was a top-level flag, and the sync merge keeps only the
+  // top-level keys it knows, so every Drive sync silently switched day-types back
+  // off. The opt-in now lives on each layout (`auto`, see lib/daytypes.js). Fold a
+  // flag that survived on this device into the layouts, then drop the key so
+  // nothing reads the dead location again. A layout that already carries its own
+  // `auto` keeps it.
+  if ("dayTypes" in store) {
+    if (store.dayTypes) {
+      for (const layout of Object.values(store.layouts)) {
+        if (layout && layoutDays(layout).length > 0 && !layoutArchived(layout) && layout.auto === undefined) {
+          layout.auto = true;
+        }
+      }
+    }
+    delete store.dayTypes;
+    changed = true;
   }
 
   if (changed) store.version = 6;

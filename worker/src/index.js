@@ -11,6 +11,7 @@
 //   GET  /links              → query a Notion DB → [{label,url}]                (#50)
 //   GET  /projects           → Mission Control feed rows                        (#88)
 //   POST /capture { text }   → post to the ClipJob Slack door as the owner    (#112)
+//   GET  /week               → this week's plan, parsed from the weekly hub page
 //
 // Env (set via wrangler.toml [vars] and `wrangler secret put`):
 //   NOTION_TOKEN           (secret)  Notion internal integration token
@@ -23,6 +24,9 @@
 //   PROJECTS_DB_ID         (var,opt)  Mission Control Projects db queried by /projects
 //   SLACK_USER_TOKEN       (secret)  Slack USER token (xoxp-, chat:write) for /capture
 //   SLACK_CAPTURE_CHANNEL  (var,opt)  channel id /capture posts into (#cj-inbox)
+//   WEEK_HUB_PAGE_ID       (var,opt)  Notion page whose "Week of …" subpages /week reads
+
+import { parseWeek, parseWeekTitle, toISODate } from "../../src/lib/weekparse.js";
 
 const NOTION_VERSION = "2022-06-28";
 
@@ -34,6 +38,12 @@ const PROJECTS_MAX = 20;          // sanity bound; the board holds ~13
 const NEXT_STEP_MAX = 90;         // Next Step runs to 1,400+ chars — never render raw
 const PROJECTS_CACHE_TTL = 300;   // seconds; the board changes a few times a day
 const PROJECTS_CACHE_KEY = "https://daymaster-api.internal/projects";
+
+// /week. The weekly page changes on Sunday and a little through the week, so a
+// ten-minute cache is plenty; the tile's refresh button passes ?fresh=1 to skip it.
+const WEEK_CACHE_TTL = 600;
+const WEEK_CACHE_KEY = "https://daymaster-api.internal/week";
+const WEEK_MAX_TABLES = 4;        // the page carries two (scorecard, project focus)
 
 function corsHeaders(env) {
   return {
@@ -211,22 +221,135 @@ export function pageToProject(page) {
   };
 }
 
-// Cache the mapped payload so a phone reload doesn't cost a Notion call. Only ever
+// Cache a mapped payload so a phone reload doesn't cost a Notion call. Only ever
 // reached AFTER verifyCaller passes, and the Worker is single-owner (OWNER_EMAIL),
-// so there is no cross-user leak in a shared entry. Errors are never cached.
-async function cachedProjects(produce) {
+// so there is no cross-user leak in a shared entry. Errors are never cached, and
+// `keep` lets a caller refuse to cache an answer it expects to change soon (an
+// empty week while the page is still unshared, say). `bypass` skips the read but
+// still stores the fresh answer.
+async function cachedJSON(cacheKey, ttl, produce, { bypass = false, keep = () => true } = {}) {
   const store = typeof caches !== "undefined" && caches.default;
   if (!store) return produce();
-  const key = new Request(PROJECTS_CACHE_KEY);
-  const hit = await store.match(key);
-  if (hit) return hit.json();
+  const key = new Request(cacheKey);
+  if (!bypass) {
+    const hit = await store.match(key);
+    if (hit) return hit.json();
+  }
   const data = await produce();
-  if (data && !data.error) {
+  if (data && !data.error && keep(data)) {
     await store.put(key, new Response(JSON.stringify(data), {
-      headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${PROJECTS_CACHE_TTL}` },
+      headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${ttl}` },
     }));
   }
   return data;
+}
+
+const cachedProjects = produce => cachedJSON(PROJECTS_CACHE_KEY, PROJECTS_CACHE_TTL, produce);
+
+// --- /week helpers ----------------------------------------------------------
+
+const richText = rt => (rt || []).map(t => t.plain_text || "").join("");
+const oneLine = s => s.replace(/\s*\n\s*/g, " ").trim();
+
+// Notion blocks → the markdown-ish text parseWeek reads. Headings keep their #
+// marks (they are what the parser sections on), list items become "- " lines and
+// each table row a "| a | b |" line. `tableRows` maps a table block id to its
+// row blocks, which Notion only returns from a second call.
+export function blocksToMarkdown(blocks, tableRows = {}) {
+  const out = [];
+  for (const b of blocks || []) {
+    const text = richText((b[b.type] || {}).rich_text);
+    switch (b.type) {
+      case "heading_1": out.push(`# ${oneLine(text)}`); break;
+      case "heading_2": out.push(`## ${oneLine(text)}`); break;
+      case "heading_3": out.push(`### ${oneLine(text)}`); break;
+      case "bulleted_list_item":
+      case "numbered_list_item":
+      case "to_do":
+        if (text.trim()) out.push(`- ${oneLine(text)}`);
+        break;
+      case "paragraph":
+      case "quote":
+      case "callout":
+        if (text.trim()) out.push(text);
+        break;
+      case "table":
+        for (const row of tableRows[b.id] || []) {
+          const cells = ((row.table_row && row.table_row.cells) || [])
+            .map(c => oneLine(richText(c)).replace(/\|/g, "/"));
+          out.push(`| ${cells.join(" | ")} |`);
+        }
+        break;
+      default: break;
+    }
+  }
+  return out.join("\n");
+}
+
+// Which "Week of …" subpage is this week's? The one whose dates cover `todayISO`;
+// failing that (Monday morning before the planning session has been written up)
+// the most recent week already begun; failing that, whatever dated page exists.
+export function pickWeekPage(pages, todayISO) {
+  const now = new Date(`${todayISO}T12:00:00`);
+  const dated = (pages || [])
+    .map(p => ({ ...p, range: parseWeekTitle(p.title, now) }))
+    .filter(p => p.range);
+  const covering = dated.find(p => todayISO >= p.range.start && todayISO <= p.range.end);
+  if (covering) return covering;
+  const begun = dated.filter(p => p.range.start <= todayISO)
+    .sort((a, b) => b.range.start.localeCompare(a.range.start));
+  return begun[0] || dated[0] || null;
+}
+
+// Every child block of a page or table, following Notion's cursor. Bounded so a
+// runaway page can't spend the Worker's subrequest budget.
+async function listChildren(env, blockId, maxPages = 5) {
+  const results = [];
+  let cursor = null;
+  for (let i = 0; i < maxPages; i++) {
+    const qs = `page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const r = await notion(env, `/blocks/${blockId}/children?${qs}`, "GET");
+    if (!r.ok) return { ok: false, status: r.status, data: r.data, results };
+    results.push(...(r.data.results || []));
+    if (!r.data.has_more || !r.data.next_cursor) break;
+    cursor = r.data.next_cursor;
+  }
+  return { ok: true, results };
+}
+
+// Read the hub, pick this week's subpage, and return ONLY the parsed plan. The
+// page's raw text never leaves this function: parseWeek keeps the sections a
+// board needs and drops the rest (reflections, running notes), so nothing private
+// rides along in the response or the cache.
+async function loadWeek(env, todayISO) {
+  const hub = await listChildren(env, env.WEEK_HUB_PAGE_ID);
+  if (!hub.ok) {
+    // 404 is how Notion says "this integration was never given that page".
+    if (hub.status === 404 || hub.status === 403) return { week: null, reason: "no_access" };
+    return { error: "notion", status: hub.status, detail: hub.data };
+  }
+  const pages = hub.results.filter(b => b.type === "child_page").map(b => ({
+    id: b.id,
+    title: (b.child_page && b.child_page.title) || "",
+    lastEdited: b.last_edited_time || null,
+  }));
+  const page = pickWeekPage(pages, todayISO);
+  if (!page) return { week: null, reason: "no_week_page" };
+
+  const body = await listChildren(env, page.id);
+  if (!body.ok) return { error: "notion", status: body.status, detail: body.data };
+  const rows = {};
+  for (const table of body.results.filter(b => b.type === "table").slice(0, WEEK_MAX_TABLES)) {
+    const r = await listChildren(env, table.id, 1);
+    rows[table.id] = r.ok ? r.results : [];
+  }
+  const week = parseWeek(blocksToMarkdown(body.results, rows), {
+    title: page.title, now: new Date(`${todayISO}T12:00:00`),
+  });
+  return {
+    week: { ...week, url: `https://www.notion.so/${page.id.replace(/-/g, "")}`, lastEdited: page.lastEdited },
+    fetchedAt: Date.now(),
+  };
 }
 
 export default {
@@ -298,6 +421,22 @@ export default {
           const projects = (r.data.results || []).map(pageToProject).filter(Boolean);
           return { projects: projects.slice(0, PROJECTS_MAX) };
         });
+        if (payload.error) {
+          return json(env, payload.status || 502, { error: payload.error, detail: payload.detail });
+        }
+        return json(env, 200, payload);
+      }
+
+      if (request.method === "GET" && url.pathname === "/week") {
+        // Unconfigured or unshared is an answer, not an error: the tile says what
+        // is missing instead of showing a failure on every load.
+        if (!env.WEEK_HUB_PAGE_ID) return json(env, 200, { week: null, reason: "not_configured" });
+        // The app sends its own local date — the Worker's clock is UTC, which is
+        // already tomorrow for an evening on the US west coast.
+        const today = toISODate(url.searchParams.get("today")) || toISODate(new Date());
+        const payload = await cachedJSON(`${WEEK_CACHE_KEY}/${today}`, WEEK_CACHE_TTL,
+          () => loadWeek(env, today),
+          { bypass: url.searchParams.get("fresh") === "1", keep: d => !!d.week });
         if (payload.error) {
           return json(env, payload.status || 502, { error: payload.error, detail: payload.detail });
         }
