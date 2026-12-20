@@ -20,6 +20,10 @@ PROJECTS_DB_ID = "626e8335-b6bd-480a-b025-8d425f08f08a"
 # the parsed plan sections. Share this page with the integration in Notion
 # (••• → Connections) — until then /week answers { week: null, reason: "no_access" }.
 WEEK_HUB_PAGE_ID = "426d876ed61e818fa1e5d83622c520b7"
+# The "Daymaster Today" database for GET /today: one dated row per day, written
+# each morning by a scheduled job. Share it with the integration in Notion
+# (••• → Connections) — until then /today answers { today: null, reason: "no_access" }.
+TODAY_DB_ID = "43cd876ed61e81c8b635c82a4e522727"
 
 # #112 — the 💡 capture button posts here, into ClipJob's Slack door. The channel
 # is ClipJob's SLACK_INBOX_CHANNEL (#cj-inbox), so captures join the generic tray

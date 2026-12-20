@@ -15,6 +15,9 @@ Google access token minted by the Daymaster OAuth client.
   practices, url }, "fetchedAt" }`. Returns `{ "week": null, "reason": … }` when there is
   nothing to give (`not_configured` · `no_access` · `no_week_page`). `&fresh=1` skips the
   10-minute cache.
+- `GET /today?today=Y-M-D` → today's feed: the row dated today in the "Daymaster Today"
+  database (`TODAY_DB_ID`), parsed into sections by `src/lib/todayparse.js`. A morning job
+  writes the row; the Worker only reads it. `{ today: null, reason }` when there's nothing yet.
 
 ---
 

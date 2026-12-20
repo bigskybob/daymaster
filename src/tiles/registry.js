@@ -19,6 +19,7 @@ import {
   TileMsTodo, TileEmbed,
 } from "../tiles.jsx";
 import { TileWeek, TilePractices } from "./week.jsx";
+import { TileToday } from "./today.jsx";
 
 // ─── TILE REGISTRY ────────────────────────────────────────────────────────────
 // Declaration order is preserved by TILE_TYPES below (some consumers iterate it),
@@ -97,6 +98,10 @@ export const TILES = {
   // or pasted in: direction, outcomes, today's line, project focus, the no-list.
   week:       { family: "connect", label: "This Week",     icon: "❖", component: TileWeek,
                 defaultConfig: { title: "This Week", accent: "#6a9a7a" } },
+  // The day's feed, written each morning into the Daymaster Today database and
+  // read via the Worker (GET /today): what needs you, the plan, counts, tonight.
+  today:      { family: "connect", label: "Today",         icon: "☀", component: TileToday,
+                defaultConfig: { title: "Today", accent: "#c8a96e" } },
   // #21 — generic iframe embed. Paste a Spotify/YouTube/etc. embed URL via Configure.
   embed:      { family: "connect", label: "Embed",         icon: "▭", component: TileEmbed,
                 defaultConfig: { title: "Embed", accent: "#7a6abf", url: "", height: 152 } },

@@ -12,6 +12,7 @@
 //   GET  /projects           → Mission Control feed rows                        (#88)
 //   POST /capture { text }   → post to the ClipJob Slack door as the owner    (#112)
 //   GET  /week               → this week's plan, parsed from the weekly hub page
+//   GET  /today              → today's feed, from the "Daymaster Today" database
 //
 // Env (set via wrangler.toml [vars] and `wrangler secret put`):
 //   NOTION_TOKEN           (secret)  Notion internal integration token
@@ -25,8 +26,10 @@
 //   SLACK_USER_TOKEN       (secret)  Slack USER token (xoxp-, chat:write) for /capture
 //   SLACK_CAPTURE_CHANNEL  (var,opt)  channel id /capture posts into (#cj-inbox)
 //   WEEK_HUB_PAGE_ID       (var,opt)  Notion page whose "Week of …" subpages /week reads
+//   TODAY_DB_ID            (var,opt)  Notion database whose dated rows /today reads
 
 import { parseWeek, parseWeekTitle, toISODate } from "../../src/lib/weekparse.js";
+import { parseToday, isEmptyToday } from "../../src/lib/todayparse.js";
 
 const NOTION_VERSION = "2022-06-28";
 
@@ -44,6 +47,12 @@ const PROJECTS_CACHE_KEY = "https://daymaster-api.internal/projects";
 const WEEK_CACHE_TTL = 600;
 const WEEK_CACHE_KEY = "https://daymaster-api.internal/week";
 const WEEK_MAX_TABLES = 4;        // the page carries two (scorecard, project focus)
+
+// /today — one dated row per day in the Daymaster Today database, written each
+// morning by a scheduled job. Short cache: a row rewritten mid-morning should show
+// up within a couple of minutes, and ?fresh=1 skips the cache entirely.
+const TODAY_CACHE_TTL = 120;
+const TODAY_CACHE_KEY = "https://daymaster-api.internal/today";
 
 function corsHeaders(env) {
   return {
@@ -352,6 +361,35 @@ async function loadWeek(env, todayISO) {
   };
 }
 
+// Today's row: the newest row whose Date is today, read and parsed into sections.
+// "Nothing yet" (no row, or a row with no list items) is an answer, not an error.
+async function loadToday(env, todayISO) {
+  const q = await notion(env, `/databases/${env.TODAY_DB_ID}/query`, "POST", {
+    filter: { property: "Date", date: { equals: todayISO } },
+    sorts: [{ timestamp: "last_edited_time", direction: "descending" }],
+    page_size: 1,
+  });
+  if (!q.ok) {
+    if (q.status === 404 || q.status === 403) return { today: null, reason: "no_access" };
+    return { error: "notion", status: q.status, detail: q.data };
+  }
+  const page = (q.data.results || [])[0];
+  if (!page) return { today: null, reason: "no_today" };
+  const body = await listChildren(env, page.id);
+  if (!body.ok) return { error: "notion", status: body.status, detail: body.data };
+  const today = parseToday(blocksToMarkdown(body.results));
+  if (isEmptyToday(today)) return { today: null, reason: "empty_today" };
+  return {
+    today: {
+      ...today,
+      date: todayISO,
+      url: `https://www.notion.so/${page.id.replace(/-/g, "")}`,
+      lastEdited: page.last_edited_time || null,
+    },
+    fetchedAt: Date.now(),
+  };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -437,6 +475,19 @@ export default {
         const payload = await cachedJSON(`${WEEK_CACHE_KEY}/${today}`, WEEK_CACHE_TTL,
           () => loadWeek(env, today),
           { bypass: url.searchParams.get("fresh") === "1", keep: d => !!d.week });
+        if (payload.error) {
+          return json(env, payload.status || 502, { error: payload.error, detail: payload.detail });
+        }
+        return json(env, 200, payload);
+      }
+
+      if (request.method === "GET" && url.pathname === "/today") {
+        if (!env.TODAY_DB_ID) return json(env, 200, { today: null, reason: "not_configured" });
+        // The app sends its own local date, as for /week: the Worker's clock is UTC.
+        const today = toISODate(url.searchParams.get("today")) || toISODate(new Date());
+        const payload = await cachedJSON(`${TODAY_CACHE_KEY}/${today}`, TODAY_CACHE_TTL,
+          () => loadToday(env, today),
+          { bypass: url.searchParams.get("fresh") === "1", keep: d => !!d.today });
         if (payload.error) {
           return json(env, payload.status || 502, { error: payload.error, detail: payload.detail });
         }
