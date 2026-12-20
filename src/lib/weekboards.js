@@ -1,8 +1,8 @@
 // The week boards — two small boards that put the weekly plan on the day, in
 // place of the full default board and its presets:
 //
-//   Weekday (Mon–Fri):  This Week · Today's 3 · Today's build · Practices
-//   Weekend (Sat/Sun):  This Week · Today's 3 · Home & family · Practices
+//   Weekday (Mon–Fri):  Mise-en-place · This Week · Today's 3 · Today's build · Practices
+//   Weekend (Sat/Sun):  Mise-en-place · This Week · Today's 3 · Home & family · Practices
 //
 // They are created by a deliberate action in ✎ Layout, never by a migration: a
 // migration that seeded boards and let the calendar pick them would move every
@@ -17,6 +17,8 @@
 //
 // The boards hold structure only. What the week tile and the practices list show
 // comes from the week page at runtime (lib/week.js), not from anything in here.
+
+import { misePinnedColumns } from "./store.js";
 
 export const WEEKDAY_KEY = "wk-weekday";
 export const WEEKEND_KEY = "wk-weekend";
@@ -35,14 +37,17 @@ const tiles = {
 
 // col-center renders FIRST on a phone (see the mobile order in App.jsx), so the
 // week tile sits there: it is the first thing on screen on either board.
+// Mise-en-place leads the centre column on both boards (and shelves itself once
+// done); misePinned tells the migration it is already in place.
 const board = (name, days, left, right) => ({
   name, days, auto: true,
   quickAdd: false,   // no standing "+ Add Project" button under the left column
-  columns: [
+  misePinned: true,
+  columns: misePinnedColumns([
     { id: "col-left",   width: 27, tiles: left },
     { id: "col-center", width: 43, tiles: [tiles.week()] },
     { id: "col-right",  width: 30, tiles: right },
-  ],
+  ]),
 });
 
 export const buildWeekdayBoard = () =>

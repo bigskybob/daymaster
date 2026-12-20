@@ -88,8 +88,8 @@ describe("week boards", () => {
     for (const t of [...wd.columns, ...we.columns].flatMap(c => c.tiles)) {
       expect(TILES[t.type], `tile type ${t.type}`).toBeTruthy();
     }
-    expect(idsOf(wd)).toEqual(["priorities", "build", "week", "practices"]);
-    expect(idsOf(we)).toEqual(["priorities", "home", "week", "practices"]);
+    expect(idsOf(wd)).toEqual(["priorities", "build", "morning", "week", "practices"]);
+    expect(idsOf(we)).toEqual(["priorities", "home", "morning", "week", "practices"]);
     // "priorities" is the id the default board has always used — same history.
     expect(idsOf(seeded().layouts.default)).toContain("priorities");
   });
@@ -148,5 +148,54 @@ describe("week boards", () => {
     const merged = mergeStores(migrated, { ...seeded(), __savedAt: 1000 });
     expect(weekBoardsActive(merged.layouts)).toBe(true);
     expect(layoutArchived(merged.layouts.default)).toBe(true);
+  });
+});
+
+
+describe("Mise-en-place on the week boards", () => {
+  const center = l => l.columns.find(c => c.id === "col-center").tiles;
+  const oldBoard = (name, days) => ({ name, days, auto: true, columns: [
+    { id: "col-left", width: 27, tiles: [{ id: "priorities", type: "priorities", config: {} }] },
+    { id: "col-center", width: 43, tiles: [{ id: "week", type: "week", config: {} }] },
+  ] });
+  const mine = { id: "morning", type: "checklist", config: { title: "Mise-en-place", items: ["Water", "Desk"], rules: { "1": { type: "x" } } } };
+  const storeWith = () => ({ version: 6, activeLayout: "wk-weekday", days: { "2026-3-3": { morning: { checks: [true] } } }, layouts: {
+    "wk-weekday": oldBoard("Weekday", [1, 2, 3, 4, 5]),
+    "wk-weekend": oldBoard("Weekend", [0, 6]),
+    solo: { name: "Solo", archived: true, columns: [{ id: "col-center", tiles: [mine] }] },
+  } });
+
+  it("fresh week boards lead the centre column with Mise-en-place, set to shelve when done", () => {
+    for (const b of [buildWeekdayBoard(), buildWeekendBoard()]) {
+      expect(center(b)[0].id).toBe("morning");
+      expect(center(b)[0].config.doneBehavior).toBe("shelf");
+      expect(b.misePinned).toBe(true);
+    }
+  });
+
+  it("puts the user's own Mise-en-place back on boards that lost it, with their items and rules", () => {
+    const s = migrateLayout(storeWith());
+    for (const key of [WEEKDAY_KEY, WEEKEND_KEY]) {
+      const t = center(s.layouts[key])[0];
+      expect(t.id).toBe("morning");
+      expect(t.config.items).toEqual(["Water", "Desk"]);
+      expect(t.config.rules).toEqual({ "1": { type: "x" } });
+      expect(t.config.doneBehavior).toBe("shelf");
+      expect(s.layouts[key].misePinned).toBe(true);
+    }
+    expect(s.days["2026-3-3"].morning).toEqual({ checks: [true] });   // history untouched
+  });
+
+  it("runs once: a board where the tile was later removed keeps it removed", () => {
+    const s = migrateLayout(storeWith());
+    const wd = s.layouts[WEEKDAY_KEY];
+    wd.columns = wd.columns.map(c => ({ ...c, tiles: c.tiles.filter(t => t.id !== "morning") }));
+    const again = migrateLayout(s);
+    expect(idsOf(again.layouts[WEEKDAY_KEY])).not.toContain("morning");
+  });
+
+  it("never adds a second copy to a board that already has it", () => {
+    const s = migrateLayout(migrateLayout(storeWith()));
+    expect(idsOf(s.layouts[WEEKEND_KEY]).filter(id => id === "morning")).toHaveLength(1);
   });
 });
