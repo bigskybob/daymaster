@@ -258,6 +258,20 @@ const DAY_TYPE_TILES = {
   carried:     { id: "carried",     type: "project",    config: { title: "Carried This Weekend", count: 4, defaultOpen: true } },
 };
 
+// The user's own Mise-en-place tile: the active board's first, then any board
+// that is switched on, then an archived one. null when there is none.
+export function findOwnMise(store) {
+  const layouts = store?.layouts || {};
+  const active = layouts[store?.activeLayout];
+  const rest = Object.values(layouts).filter(l => l !== active)
+    .sort((a, b) => (layoutArchived(a) ? 1 : 0) - (layoutArchived(b) ? 1 : 0));
+  for (const l of [active, ...rest]) for (const c of l?.columns || []) {
+    const t = (c.tiles || []).find(t => t.id === "morning" && t.type === "checklist");
+    if (t) return t;
+  }
+  return null;
+}
+
 // The Mise-en-place tile for a board: the given one's config (deep-copied) or the
 // default layout's, set to shelve once done, placed first in col-center.
 export function misePinnedColumns(columns, source = null) {
@@ -275,6 +289,9 @@ export function misePinnedColumns(columns, source = null) {
 export function migrateLayout(store) {
   if (!store?.layouts) return store;
   let changed = false;
+  // Read before any seeding below, so a board seeded with the default copy can't
+  // stand in for the user's own (see the week-board Mise-en-place step).
+  const ownMise = findOwnMise(store);
   for (const key of Object.keys(store.layouts)) {
     const layout = store.layouts[key];
     if (!layout?.columns) continue;
@@ -492,14 +509,6 @@ export function migrateLayout(store) {
   // history and auto-rules are the same record on every board; its config is
   // copied from the user's own Mise-en-place where one exists (their items, their
   // rules), else the default one. It shelves itself once every box is ticked.
-  const ownMise = (() => {
-    const ordered = Object.values(store.layouts).sort((a, b) => (layoutArchived(a) ? 1 : 0) - (layoutArchived(b) ? 1 : 0));
-    for (const l of ordered) for (const c of l?.columns || []) {
-      const t = (c.tiles || []).find(t => t.id === "morning" && t.type === "checklist");
-      if (t) return t;
-    }
-    return null;
-  })();
   for (const key of ["wk-weekday", "wk-weekend"]) {
     const layout = store.layouts[key];
     if (!layout?.columns || layout.misePinned) continue;

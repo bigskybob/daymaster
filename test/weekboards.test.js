@@ -88,8 +88,8 @@ describe("week boards", () => {
     for (const t of [...wd.columns, ...we.columns].flatMap(c => c.tiles)) {
       expect(TILES[t.type], `tile type ${t.type}`).toBeTruthy();
     }
-    expect(idsOf(wd)).toEqual(["priorities", "build", "morning", "week", "practices"]);
-    expect(idsOf(we)).toEqual(["priorities", "home", "morning", "week", "practices"]);
+    expect(idsOf(wd)).toEqual(["priorities", "build", "week", "practices"]);
+    expect(idsOf(we)).toEqual(["priorities", "home", "week", "practices"]);
     // "priorities" is the id the default board has always used — same history.
     expect(idsOf(seeded().layouts.default)).toContain("priorities");
   });
@@ -165,11 +165,14 @@ describe("Mise-en-place on the week boards", () => {
     solo: { name: "Solo", archived: true, columns: [{ id: "col-center", tiles: [mine] }] },
   } });
 
-  it("fresh week boards lead the centre column with Mise-en-place, set to shelve when done", () => {
-    for (const b of [buildWeekdayBoard(), buildWeekendBoard()]) {
-      expect(center(b)[0].id).toBe("morning");
-      expect(center(b)[0].config.doneBehavior).toBe("shelf");
-      expect(b.misePinned).toBe(true);
+  it("applying the week boards leads both with the user's Mise-en-place, set to shelve when done", () => {
+    const s = applyWeekBoards({ version: 6, activeLayout: "solo", days: {}, layouts: { solo: { name: "Solo", columns: [{ id: "col-center", tiles: [mine] }] } } });
+    for (const key of [WEEKDAY_KEY, WEEKEND_KEY]) {
+      const t = center(s.layouts[key])[0];
+      expect(t.id).toBe("morning");
+      expect(t.config.items).toEqual(["Water", "Desk"]);
+      expect(t.config.doneBehavior).toBe("shelf");
+      expect(s.layouts[key].misePinned).toBe(true);
     }
   });
 

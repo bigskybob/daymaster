@@ -98,7 +98,7 @@ describe("App — week boards + rendered-board edits", () => {
     expect(confirm).toHaveBeenCalledOnce();
 
     const html = container.innerHTML;
-    expect(html).not.toContain("Mise-en-place");
+    expect(html).toContain("Mise-en-place");                     // carried onto the week board
     expect(html).toContain("Today's 3");
     expect(html).toContain("Today's build");
     expect(html).not.toContain("Add Project");                    // the week boards opt out of the quick-add
