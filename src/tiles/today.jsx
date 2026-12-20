@@ -59,7 +59,7 @@ export function TileToday({ config, data = {}, onChange, editMode, onRemove, onC
   }
   if (!live) {
     const why = todayReasonText(s.reason)
-      || (s.status === "error" && s.reason ? `Couldn't load today's feed (${s.reason}). Try Refresh.` : "")
+      || (s.status === "error" && s.reason ? `Couldn't load today's feed (${s.reason}).` : "")
       || (isAuthed ? "Loading today's feed…" : "Connect Drive to load today's feed.");
     return h(CardShell, { title, accent, editMode, onRemove, onConfig },
       h("div", { style:note }, why), isAuthed && footer);

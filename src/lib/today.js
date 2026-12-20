@@ -13,6 +13,19 @@ import { todayKey } from "./helpers.js";
 import { isEmptyToday } from "./todayparse.js";
 
 export const TODAY_KEY = "daymaster-today";
+
+// What went wrong, in a form the tile can show: Notion's own error code and the
+// start of its message, so a failure on the phone can be read off the screen.
+export function errorReason(res, data = {}) {
+  if (data.error === "unauthorized") return "unauthorized";
+  const d = data.detail;
+  if (data.error === "notion" && d && typeof d === "object" && d.code) {
+    const msg = String(d.message || "").replace(/\s+/g, " ").slice(0, 120);
+    return `Notion ${res.status} ${d.code}${msg ? `: ${msg}` : ""}`;
+  }
+  return data.error || String(res.status);
+}
+
 const STALE_MS = 30 * 60 * 1000;   // re-ask the Worker at most every half hour
 
 const EMPTY = { today: null, day: "", fetchedAt: 0, status: "idle", reason: "" };
@@ -71,7 +84,7 @@ export async function refreshToday({ fresh = false } = {}) {
       const res = await fetch(`${WORKER_URL}/today?${qs}`, { headers: { Authorization: `Bearer ${getToken()}` } });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setState({ status: "error", reason: data.error === "unauthorized" ? "unauthorized" : (data.error || String(res.status)) });
+        setState({ status: "error", reason: errorReason(res, data) });
       } else if (data.today && !isEmptyToday(data.today)) {
         const entry = { today: data.today, day, fetchedAt: data.fetchedAt || Date.now() };
         writeCache(entry);

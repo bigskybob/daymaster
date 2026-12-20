@@ -107,7 +107,7 @@ export function TileWeek({ config, editMode, onRemove, onConfig, isAuthed, days 
       h("button", { onClick:usePaste, disabled:!draft.trim(), style:{...smallBtn, color:accent} }, "Use this"),
       h("button", { onClick:() => { setPasting(false); setPasteError(false); }, style:smallBtn }, "Cancel")));
 
-  const why = reasonText(reason);
+  const why = reasonText(reason) || (status === "error" && reason ? `Couldn't load the week (${reason}).` : "");
 
   // ── nothing to show yet ──
   if (!week) {

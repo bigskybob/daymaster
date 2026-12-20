@@ -14,6 +14,7 @@ import { WORKER_URL } from "../config.js";
 import { getToken } from "./token.js";
 import { todayKey } from "./helpers.js";
 import { parseWeek, isEmptyWeek, toISODate } from "./weekparse.js";
+import { errorReason } from "./today.js";
 
 export const WEEK_KEY = "daymaster-week";
 const STALE_MS = 30 * 60 * 1000;   // re-ask the Worker at most every half hour
@@ -76,7 +77,7 @@ export async function refreshWeek({ fresh = false } = {}) {
       const res = await fetch(`${WORKER_URL}/week?${qs}`, { headers: { Authorization: `Bearer ${getToken()}` } });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setState({ status: "error", reason: data.error === "unauthorized" ? "unauthorized" : (data.error || String(res.status)) });
+        setState({ status: "error", reason: errorReason(res, data) });
       } else if (data.week && !isEmptyWeek(data.week)) {
         const entry = { week: data.week, source: "notion", fetchedAt: data.fetchedAt || Date.now() };
         writeCache(entry);

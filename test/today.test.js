@@ -136,3 +136,16 @@ describe("worker: GET /today", () => {
     expect((await res.json()).error).toBe("notion");
   });
 });
+
+describe("errorReason", async () => {
+  const { errorReason } = await import("../src/lib/today.js");
+  it("shows Notion's code and the start of its message", () => {
+    const r = errorReason({ status: 400 }, { error: "notion", detail: { code: "validation_error", message: "Could not find property with name or id: Date." } });
+    expect(r).toBe("Notion 400 validation_error: Could not find property with name or id: Date.");
+  });
+  it("keeps unauthorized and plain errors as they were", () => {
+    expect(errorReason({ status: 401 }, { error: "unauthorized" })).toBe("unauthorized");
+    expect(errorReason({ status: 502 }, { error: "slack" })).toBe("slack");
+    expect(errorReason({ status: 500 }, {})).toBe("500");
+  });
+});
